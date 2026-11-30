@@ -35,7 +35,7 @@ KEY_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]   
 ERA_BINS = [-np.inf, 1959, 1979, 1999, np.inf]      # <=1959 | 1960-79 | 1980-99 | >=2000
 ERA_ORDER = [0, 1, 2, 3]                             # class codes, oldest -> newest
 ERA_LABELS = ["Pre-1960", "1960–79", "1980–99", "2000+"]
-ERA_COLORS = ["#9ecae1", "#4292c6", "#2171b5", "#08306b"]   # light -> dark = old -> new
+ERA_COLORS = ["#f2a600", "#00b894", "#f47230", "#257de0"]   # pre-1960, 1960-79, 1980-99, 2000+
 ERA_COLOR_MAP = dict(zip(ERA_LABELS, ERA_COLORS))           # for plotly color_discrete_map
 
 
