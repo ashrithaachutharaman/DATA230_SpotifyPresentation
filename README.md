@@ -20,3 +20,8 @@ dashboards/   dash_app.py (Jason), streamlit_app.py (Ashritha)
 In a notebook: `from src.style import *` (the stubs in `notebooks/` find the repo root and add it to the path, wherever Jupyter was started).
 
 Change anything in `src/style.py` only with the whole group.
+
+## Dashboards
+- **Explore the Sound Map (Dash, Jason):** `python dashboards/dash_app.py` → http://127.0.0.1:8050
+  Needs `outputs/tsne_coords.csv` and the `data/` files. Uses `outputs/predictions.csv` when it covers the
+  shared test set; until then it trains a stand-in LightGBM once (~30 s) and says so in a yellow banner.
