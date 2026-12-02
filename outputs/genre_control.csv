@@ -1,0 +1,11 @@
+features,fold,f1_macro
+Sound only,0,0.5940943918351794
+Sound only,1,0.5910215988352676
+Sound only,2,0.5907351328961175
+Sound only,3,0.6045433061626067
+Sound only,4,0.6064256324458994
+Sound + genre family,0,0.617213096371125
+Sound + genre family,1,0.6208856240969602
+Sound + genre family,2,0.6201306558842079
+Sound + genre family,3,0.6292191364503636
+Sound + genre family,4,0.631285931354867
