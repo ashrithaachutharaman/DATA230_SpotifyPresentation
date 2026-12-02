@@ -1,7 +1,7 @@
 """
 Can a song's sound tell us its era? The machine learning experiments.
 Streamlit dashboard for the four machine learning charts: class weights, model comparison, tuning and the final test.
-Each step has controls, so you can change what the chart shows. It reads only outputs/ (see dashboards/build_dashboard_data.py) and src/style.py.
+Each step has controls that change the chart, and a detail section under it with the exact numbers. It reads only outputs/ (see dashboards/build_dashboard_data.py) and src/style.py.
 
 Run from the repo root:  streamlit run dashboards/streamlit_app.py
 (The full six-chapter version, with the sound trends, importance and error analysis, is dashboards/streamlit_app_full.py.)
@@ -11,6 +11,7 @@ import json
 import sys
 from pathlib import Path
 
+import pandas as pd
 import streamlit as st
 
 HERE = Path(__file__).parent
@@ -38,13 +39,14 @@ st.markdown("""
   .chart-sub {font-size: .95rem; color: #6b6b6b; margin: 0 0 .7rem 0; line-height: 1.45;}
   .callout {border-left: 4px solid #257de0; background: #f3f7fd; padding: 14px 18px; border-radius: 4px; color: #1f1f1f; line-height: 1.55; margin: .8rem 0 .4rem 0;}
   .small {font-size: .92rem; color: #6b6b6b;}
+  .detail-head {font-size: 1.15rem; font-weight: 700; color: #1f1f1f; margin: 1.6rem 0 .15rem 0; padding-top: .9rem; border-top: 1px solid #e6e6e6;}
+  .detail-sub {font-size: .95rem; color: #6b6b6b; margin: 0 0 .6rem 0; line-height: 1.45;}
   button[data-baseweb="tab"] {font-size: 1.05rem; font-weight: 700; padding: .6rem 1.1rem;}
 </style>
 """, unsafe_allow_html=True)
 
 PLOT_CONFIG = {'displayModeBar': False, 'responsive': True}
 _STRETCH_PLOT = {'width': 'stretch'} if 'width' in inspect.signature(st.plotly_chart).parameters else {'use_container_width': True}
-_STRETCH_DF = {'width': 'stretch'} if 'width' in inspect.signature(st.dataframe).parameters else {'use_container_width': True}
 
 
 # ------------------------------------------------------------------ data
@@ -60,8 +62,8 @@ except FileNotFoundError:
              '(it needs data/model_data.parquet, data/split.csv and the files saved by notebook 02 in outputs/), then reload this page.')
     st.stop()
 
-if 'tuning' not in R:
-    st.error('The result file is out of date (it has no tuning results). Run `python dashboards/build_dashboard_data.py` once, then reload this page.')
+if 'tuning' not in R or 'examples' not in R:
+    st.error('The result file is out of date (it is missing the tuning or example-song results). Run `python dashboards/build_dashboard_data.py` once, then reload this page.')
     st.stop()
 
 ERAS = [e['label'] for e in R['eras']]
@@ -82,12 +84,25 @@ def head(title, sub=None):
     st.markdown(f'<div class="chart-head">{title}</div>' + (f'<div class="chart-sub">{sub}</div>' if sub else ''), unsafe_allow_html=True)
 
 
+def show_df(df):
+    """A table that fills the width on every Streamlit version."""
+    try:
+        st.dataframe(df, hide_index=True, width='stretch')
+    except TypeError:
+        st.dataframe(df, hide_index=True, use_container_width=True)
+
+
+def detail(title, sub=None):
+    """Heading of the always-visible detail section under a chart."""
+    st.markdown(f'<div class="detail-head">{title}</div>' + (f'<div class="detail-sub">{sub}</div>' if sub else ''), unsafe_allow_html=True)
+
+
 def show(fig_tbl, key):
     fig, tbl = fig_tbl
     st.plotly_chart(fig, config=PLOT_CONFIG, key=key, **_STRETCH_PLOT)
     if st.session_state.get('show_numbers'):
         with st.expander('The numbers behind this chart'):
-            st.dataframe(tbl, hide_index=True, **_STRETCH_DF)
+            show_df(tbl)
 
 
 def callout(text):
@@ -123,6 +138,14 @@ def pick_one(label, options, key, default=None):
     return st.radio(label, options, index=options.index(default), horizontal=True, key=key)
 
 
+def pick_pill(label, options, key, default):
+    """One choice from a row of pills (radio buttons on older Streamlit versions)."""
+    if hasattr(st, 'pills'):
+        chosen = st.pills(label, options, selection_mode='single', default=default, key=key)
+        return default if chosen is None else chosen
+    return st.radio(label, options, index=options.index(default), key=key)
+
+
 def model_label(m):
     return m.lower() if m == BASE else m
 
@@ -138,6 +161,7 @@ with st.sidebar:
 </div>""", unsafe_allow_html=True)
     st.divider()
     st.toggle('Show the numbers behind each chart', key='show_numbers')
+    st.button('Reset all controls', key='reset_all', on_click=lambda: [st.session_state.pop(k) for k in list(st.session_state.keys()) if k not in ('show_numbers', 'reset_all')])
     st.divider()
     st.markdown(f"""<div class="small">
 {R['n_tracks']:,} Spotify tracks from {R['years'][0]} to {R['years'][1]}, by {R['n_artists']:,} artists. The model sees {len(R['features'])} sound measurements and predicts the <b>era</b>: {', '.join(ERAS)}.
@@ -196,6 +220,23 @@ with tab1:
     callout(f'Without class weights, {ERAS[-2]} and {ERA_LAST} would make up {big2:.0%} of what the model learns from, and it could score well by mostly ignoring {ERA0}. '
             'With class weights, each era gets 25%. We also score with macro-F1, which counts all four eras equally.')
 
+    # --- detail: one row per era
+    counts = T['counts']
+    yrs = T['years']
+    era_songs = [sum(c for y_, c in zip(yrs, counts) if e['first_year'] <= y_ <= e['last_year']) for e in R['eras']]
+    detail('Detail by era', f'The {R["n_train"]:,} songs the models learn from, split by era. The weight is what each song counts for during learning.')
+    show_df(pd.DataFrame({
+        'Era': ERAS,
+        'Release years': [f"{e['first_year']}–{e['last_year']}" for e in R['eras']],
+        'Training songs': [f'{n:,}' for n in era_songs],
+        'Share of training songs': [f'{v:.1%}' for v in sh],
+        'Weight per song': [f'{v:.2f}' for v in w],
+        'Share of learning with weights': [f'{v:.0%}' for v in after]}))
+    st.markdown(f'<div class="small"><b>How the weight is set.</b> Each era\'s weight is 1 divided by 4 times its share of the training songs, so all four eras add up to the same total. '
+                f'A weight of {w[0]:.2f} means each {ERA0} song counts about {w[0]:.0f} times in the model\'s learning, while each {ERA_LAST} song counts {w[-1]:.2f}. '
+                '<b>Why macro-F1.</b> It scores each era on its own and then averages the four, so a model cannot score well by getting only the large eras right. '
+                f'1.00 is perfect, and random guessing scores about {CV[BASE]["mean"]:.2f}.</div>', unsafe_allow_html=True)
+
 # ================================================================== step 2: model comparison
 with tab2:
     c_a, c_b = st.columns([2.4, 1], gap='large')
@@ -233,6 +274,24 @@ with tab2:
             if BASE in sel and len(sel) >= 2:
                 card(f'{CV[BASE]["mean"]:.2f}', 'score of random guessing', 'The score every model has to beat.')
 
+        # --- detail: every round for every model shown
+        detail('Detail by round', f'Score (macro-F1) of each model in each of the {N_FOLDS} rounds. Each round holds out a different fifth of the training artists.')
+        rows_ = []
+        for m in sel:
+            f_ = CV[m]['folds']
+            rows_.append({'Model': m, **{f'Round {k + 1}': f'{f_[k]:.3f}' for k in range(N_FOLDS)}, 'Average': f'{CV[m]["mean"]:.3f}', 'Lowest': f'{min(f_):.3f}', 'Highest': f'{max(f_):.3f}'})
+        show_df(pd.DataFrame(rows_))
+        if 'LightGBM' in sel and 'Random forest' in sel:
+            lg, rf = CV['LightGBM']['folds'], CV['Random forest']['folds']
+            diffs = [a_ - b_ for a_, b_ in zip(lg, rf)]
+            wins_ = sum(d > 0 for d in diffs)
+            txt = (f'<b>LightGBM against random forest.</b> LightGBM scored higher in {"every one of the " + str(N_FOLDS) if wins_ == N_FOLDS else str(wins_) + " of the " + str(N_FOLDS)} rounds, '
+                   f'by {min(diffs):.3f} to {max(diffs):.3f} (on average {sum(diffs) / N_FOLDS:.3f}).')
+            if max(rf) > min(lg):
+                txt += (f' The two models overlap across rounds: random forest\'s best round ({max(rf):.3f}) is higher than LightGBM\'s weakest round ({min(lg):.3f}). '
+                        'Within each round, both models are scored on the same held-out artists, so each round compares them like for like.')
+            st.markdown(f'<div class="small">{txt}</div>', unsafe_allow_html=True)
+
 # ================================================================== step 3: tuning
 with tab3:
     c_a, c_b = st.columns([1, 1.6], gap='large')
@@ -264,40 +323,113 @@ with tab3:
         st.markdown('<div class="small">Settings were tried on a sample of 120,000 training songs and scored on validation songs from artists not used to fit the model. '
                     'The test set was not touched.</div>', unsafe_allow_html=True)
 
+        # --- detail: all six settings of each model, and the setting that was chosen
+        detail('Detail by setting', 'All six settings tried for each model, best first. Setting 1 is the one used for the final test.')
+        for n in tsel:
+            st.markdown(f'**{n}**')
+            show_df(C.settings_table(R, n))
+        chosen_ = ' '.join(f'<b>{n}:</b> ' + C.setting_text(n, TUNE[n][0]['settings'], len(R['features'])).replace('<br>', '; ') + '.' for n in tsel)
+        st.markdown(f'<div class="small"><b>Chosen settings.</b> {chosen_}</div>', unsafe_allow_html=True)
+
 # ================================================================== step 4: final test
 with tab4:
-    c_a, c_b = st.columns([1.3, 2], gap='large')
-    with c_a:
-        metric_label = pick_one('Count a song as correct if it is in the', ['Right era', 'Right or next era', 'Both'], 'final_metric', default='Both')
-        metric = {'Right era': 'exact', 'Right or next era': 'near', 'Both': 'both'}[metric_label]
-    with c_b:
-        fsel = pick_many('Models to show', MODELS, MODELS, 'final_models')
-    if not fsel:
-        st.info('Pick at least one model above.')
-    else:
-        focus = 'LightGBM' if 'LightGBM' in fsel else max(fsel, key=lambda m: ROWS[m]['accuracy'])
-        fe, fn = ROWS[focus]['accuracy'], ROWS[focus]['within_one']
-        g_e, g_n = ROWS[BASE]['accuracy'], ROWS[BASE]['within_one']
-        if metric == 'near':
-            title = f'{focus} puts {fn:.0%} of songs in the right era or the next one'
-        elif metric == 'exact':
-            title = f'{focus} places {fe:.0%} of songs in the right era'
+    view4 = pick_one('View', ['Final scores', 'Try a song'], 'final_view')
+    if view4 == 'Final scores':
+        c_a, c_b = st.columns([1.3, 2], gap='large')
+        with c_a:
+            metric_label = pick_one('Count a song as correct if it is in the', ['Right era', 'Right or next era', 'Both'], 'final_metric', default='Both')
+            metric = {'Right era': 'exact', 'Right or next era': 'near', 'Both': 'both'}[metric_label]
+        with c_b:
+            fsel = pick_many('Models to show', MODELS, MODELS, 'final_models')
+        if not fsel:
+            st.info('Pick at least one model above.')
         else:
-            title = f'{focus} places {fe:.0%} of songs in the right era and {fn:.0%} within one era'
-        if BASE in fsel and focus != BASE:
-            title += f'; random guessing gets {g_e:.0%}' if metric == 'exact' else (f'; random guessing gets {g_n:.0%}' if metric == 'near' else '')
-        head(title, f'Share of the {R["n_test"]:,} test songs. Every test song is by an artist the model never saw while learning or tuning.')
-        left, right = st.columns([2.3, 1], gap='large')
-        with left:
-            show(C.fig_final_test(R, fsel, metric), 'final')
-        with right:
-            guess = lambda v: f'Random guessing: {v:.0%}' if BASE in fsel and focus != BASE else ''
-            if metric in ('exact', 'both'):
-                card(f'{fe:.0%}', f'of test songs placed in the right era by {focus}', guess(g_e))
-            if metric in ('near', 'both'):
-                note = guess(g_n)
-                if 'Random forest' in fsel and focus == 'LightGBM' and ROWS['Random forest']['within_one'] > fn:
-                    note += ('<br>' if note else '') + f'Random forest is slightly higher here ({ROWS["Random forest"]["within_one"]:.0%} against {fn:.0%}).'
-                card(f'{fn:.0%}', f'in the right era or the next one, by {focus}', note)
-        callout(f'Each model was refit on all {R["n_train"]:,} training songs with its chosen settings and scored once on the {R["n_test"]:,} test songs. '
-                'The score is for new artists, not only new songs.')
+            focus = 'LightGBM' if 'LightGBM' in fsel else max(fsel, key=lambda m: ROWS[m]['accuracy'])
+            fe, fn = ROWS[focus]['accuracy'], ROWS[focus]['within_one']
+            g_e, g_n = ROWS[BASE]['accuracy'], ROWS[BASE]['within_one']
+            if metric == 'near':
+                title = f'{focus} puts {fn:.0%} of songs in the right era or the next one'
+            elif metric == 'exact':
+                title = f'{focus} places {fe:.0%} of songs in the right era'
+            else:
+                title = f'{focus} places {fe:.0%} of songs in the right era and {fn:.0%} within one era'
+            if BASE in fsel and focus != BASE:
+                title += f'; random guessing gets {g_e:.0%}' if metric == 'exact' else (f'; random guessing gets {g_n:.0%}' if metric == 'near' else '')
+            head(title, f'Share of the {R["n_test"]:,} test songs. Every test song is by an artist the model never saw while learning or tuning.')
+            left, right = st.columns([2.3, 1], gap='large')
+            with left:
+                show(C.fig_final_test(R, fsel, metric), 'final')
+            with right:
+                guess = lambda v: f'Random guessing: {v:.0%}' if BASE in fsel and focus != BASE else ''
+                if metric in ('exact', 'both'):
+                    card(f'{fe:.0%}', f'of test songs placed in the right era by {focus}', guess(g_e))
+                if metric in ('near', 'both'):
+                    note = guess(g_n)
+                    if 'Random forest' in fsel and focus == 'LightGBM' and ROWS['Random forest']['within_one'] > fn:
+                        note += ('<br>' if note else '') + f'Random forest is slightly higher here ({ROWS["Random forest"]["within_one"]:.0%} against {fn:.0%}).'
+                    card(f'{fn:.0%}', f'in the right era or the next one, by {focus}', note)
+            callout(f'Each model was refit on all {R["n_train"]:,} training songs with its chosen settings and scored once on the {R["n_test"]:,} test songs. '
+                    'The score is for new artists, not only new songs.')
+
+            # --- detail: counts and the share that is two or more eras off, for each model shown
+            detail('Detail by model', f'Scores on the {R["n_test"]:,} test songs. "Two or more eras off" is the share that is neither in the right era nor in the one next to it.')
+            show_df(pd.DataFrame([{
+                'Model': m,
+                'Right era': f'{ROWS[m]["accuracy"]:.1%}',
+                'Songs in the right era': f'{round(ROWS[m]["accuracy"] * R["n_test"]):,}',
+                'Right or next era': f'{ROWS[m]["within_one"]:.1%}',
+                'Two or more eras off': f'{1 - ROWS[m]["within_one"]:.1%}',
+                'Score (macro-F1)': f'{ROWS[m]["macro_f1"]:.3f}'} for m in MODELS if m in fsel]))
+            lead = ROWS['LightGBM']['accuracy'] - ROWS['Random forest']['accuracy']
+            st.markdown(f'<div class="small"><b>Reading the table.</b> LightGBM is {lead * 100:.1f} points ahead of random forest on the right era ({ROWS["LightGBM"]["accuracy"]:.1%} against {ROWS["Random forest"]["accuracy"]:.1%}), '
+                        f'and {(ROWS["LightGBM"]["accuracy"] - ROWS["Logistic regression"]["accuracy"]) * 100:.1f} points ahead of logistic regression. '
+                        f'Random forest is slightly ahead on the right-or-next-era score ({ROWS["Random forest"]["within_one"]:.1%} against {ROWS["LightGBM"]["within_one"]:.1%}). '
+                        'Each score is for songs by artists the models never saw.</div>', unsafe_allow_html=True)
+    else:
+        EX = R['examples']
+        names = [f"{e['title']} – {e['artist']}" for e in EX]
+        default = next((n for n in names if n.startswith('Africa')), names[0])
+        pick = pick_pill('Pick a song from the test set', names, 'ex_pick', default)
+        e = EX[names.index(pick)]
+        mdl = pick_pill('Show the chances from', REAL_MODELS, 'ex_model', R['best_name'])
+        ti = ERAS.index(e['era'])
+
+        def _pick(m):
+            pm = e['models'][m]['probs']
+            pi_ = max(range(len(ERAS)), key=lambda i: pm[i])
+            return pm, pi_, abs(pi_ - ti)
+
+        def _verdict(off):
+            return 'Right era' if off == 0 else ('One era off' if off == 1 else f'{off} eras off')
+        probs, pi, off = _pick(mdl)
+        runner = sorted(probs, reverse=True)[1]
+        if off == 0:
+            title = f'{mdl} gave {probs[pi]:.0%} to {ERAS[pi]} for "{e["title"]}", and that is right' + (', but only just' if probs[pi] - runner < 0.05 else '')
+        else:
+            title = f'{mdl} gave {probs[pi]:.0%} to {ERAS[pi]} for "{e["title"]}", but the song is from {e["era"]}'
+        head(title, f'{e["artist"]}, {e["year"]}. This song is in the test set, so none of the models saw its artist while learning. '
+                    'The solid bar is the era the chosen model picked.')
+        tiles = [(e['era'], 'era the song is from', f'Released in {e["year"]}')]
+        for m in REAL_MODELS:
+            pm, pi_, off_ = _pick(m)
+            tiles.append((ERAS[pi_], m, f'{_verdict(off_)}. It gave this era {pm[pi_]:.0%}'))
+        kpi_row(tiles)
+        c_l, c_r = st.columns(2, gap='large')
+        with c_l:
+            st.markdown(f'**What {mdl if mdl == R["best_name"] else mdl.lower()} thought**')
+            show(C.fig_example_probs(R, e, mdl), 'ex_probs')
+        with c_r:
+            st.markdown(f'**How much each model believed the true era ({e["era"]})**')
+            show(C.fig_example_models(R, e), 'ex_models')
+        right = [m for m in REAL_MODELS if _pick(m)[2] == 0]
+        if len(right) == len(REAL_MODELS):
+            agree = 'All three models place it in the right era.'
+        elif not right:
+            agree = 'None of the three models gets the exact era, but each is only one era off.'
+        else:
+            who = ' and '.join(m if m == R['best_name'] else m.lower() for m in right)
+            agree = f'{who[0].upper() + who[1:]} place{"s" if len(right) == 1 else ""} it in the right era; the other{"s are" if len(right) < 2 else " is"} one era off.'
+        callout(f'<b>Compared with the other models.</b> {agree} On one song the models often agree; the final scores compare them over all {R["n_test"]:,} test songs.')
+        st.markdown('<div class="small">These eight songs were picked by hand from the test set. LightGBM places five in the right era and puts three one era off, and no model is more than one era away on any of them. '
+                    'They are not a random sample, so they say nothing about which model is best; the final scores do. The data has artist ids, not names; the artist names were added by hand.</div>',
+                    unsafe_allow_html=True)

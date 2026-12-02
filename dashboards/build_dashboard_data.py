@@ -21,6 +21,11 @@ import numpy as np
 import pandas as pd
 from lightgbm import LGBMClassifier
 from sklearn.base import clone
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, roc_auc_score, roc_curve
 from sklearn.model_selection import PredefinedSplit
 from sklearn.utils.class_weight import compute_sample_weight
@@ -324,6 +329,56 @@ for _name, _g in tuning_trials.groupby("model", sort=False):
         _rows.append({"score": float(_r["val macro-F1"]), "settings": _set})
     tuning[_name] = _rows
 
+# ---------------------------------------------------------------- final test, in more detail: right-era rate per era for every model,
+# and where LightGBM's songs land (rows = true era, columns = the era it chose)
+_recall_cols = [f"recall_{ERA[e]}" for e in ERA_IDS]
+final_detail = {"recall": {NAMES[m]: [float(r[c]) for c in _recall_cols] for m, r in test_scores.iterrows()},
+                "confusion": [[int(v) for v in row] for row in cm]}
+
+# ---------------------------------------------------------------- example songs for the "Try a song" view
+# Eight test songs picked by hand to show how the models work: LightGBM places five correctly and puts three one era off; for none of the three
+# models is any of the eight more than one era away. They are NOT a random sample.
+# The data has artist ids, not names; each artist name below was added by hand after checking the other song titles under that id.
+EXAMPLE_SONGS = [("6xNwKNYZcvgV3XTIwsgNio", "Elvis Presley"), ("0W35nxtHtFlseSojmygEsf", "Black Sabbath"), ("2374M0fQpWi3dLnB54qaLX", "Toto"),
+                 ("1ZPlNanZsJSPK5h9YZZFbZ", "Madonna"), ("6dr6QeqH62tYUiPezRbinq", "BTS"), ("4UDmDIqJIbrW0hMBQMFOsM", "Bee Gees"),
+                 ("54X78diSLoUDI3joC2bjMz", "Prince"), ("1qPbGZqppFwLwcBC1JQ6Vr", "Oasis")]
+
+# Only LightGBM was saved, so the other two models are refit exactly as in notebook 02 (same rows, same settings) to get their answers for these songs.
+# The assertions below check that the refits reproduce the saved final-test accuracy of each model.
+_trial = pd.read_csv(OUT_DIR / "tuning_trials.csv")
+_trial = _trial[_trial["model"] == "Random forest"].iloc[0]
+_rf_best = {"min_samples_leaf": int(_trial["min_samples_leaf"]),
+            "max_features": _trial["max_features"] if _trial["max_features"] in ("sqrt", "log2") else float(_trial["max_features"])}
+_others = {"LogReg": make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), LogisticRegression(max_iter=2000, class_weight="balanced")),
+           "Random forest": make_pipeline(SimpleImputer(strategy="median"),
+                                          RandomForestClassifier(n_estimators=100, class_weight="balanced", n_jobs=-1, random_state=SEED, **_rf_best))}
+other_probs = {}
+for _key, _m in _others.items():
+    _m.fit(Xdf.iloc[idx_fit], y[idx_fit])
+    other_probs[NAMES[_key]] = _m.predict_proba(X_test)
+    _acc = accuracy_score(y_test, _m.classes_[other_probs[NAMES[_key]].argmax(1)])
+    assert abs(_acc - float(test_scores.loc[_key, "accuracy"])) < 1e-9, f"{_key}: refit accuracy {_acc} does not match the saved test score"
+    log(f"refit {_key} for the example songs: accuracy {_acc:.4f} matches the saved final test")
+other_probs["LightGBM"] = p_best
+
+test_ids = raw["id"].values[idx_test]
+examples = []
+for _id, _artist in EXAMPLE_SONGS:
+    _i = int(np.where(raw["id"].values == _id)[0][0])
+    assert is_test[_i], f"{_id} is not a test song"
+    _k = int(np.where(test_ids == _id)[0][0])
+    _models = {}
+    for _name in ("LightGBM", "Random forest", "Logistic regression"):
+        _pm = [float(v) for v in other_probs[_name][_k]]
+        assert abs(int(np.argmax(_pm)) - int(y[_i])) <= 1, f"{_id}: {_name} is more than one era away"
+        _models[_name] = {"probs": _pm, "pred": ERA[int(np.argmax(_pm))]}
+    _p = [float(pr.loc[_id, f"p{k}"]) for k in range(K)]
+    assert np.allclose(_p, _models["LightGBM"]["probs"])
+    _v = {c: float(raw[c].iat[_i]) for c in CONT}
+    _pct = {c: float((raw[c] < _v[c]).mean() + 0.5 * (raw[c] == _v[c]).mean()) for c in CONT}      # share of all songs this song is higher than
+    examples.append({"id": _id, "title": str(raw["name"].iat[_i]), "artist": _artist, "year": int(raw["year"].iat[_i]), "era": ERA[int(y[_i])],
+                     "pred": ERA[int(pr.loc[_id, "pred"])], "probs": _p, "models": _models, "values": _v, "pct": _pct})
+
 # ---------------------------------------------------------------- everything else
 params = {k: v for k, v in final.get_params().items() if k in ("num_leaves", "learning_rate", "min_child_samples", "colsample_bytree", "reg_lambda")}
 results = {
@@ -340,6 +395,7 @@ results = {
     "radar": radar, "confidence": conf_stats, "violin": violin,
     "histogram": {"counts": hist_counts, "edges": hist_edges},
     "by_year": by_year_out, "learning_curve": lc, "train_by_year": train_by_year, "tuning": tuning,
+    "final_detail": final_detail, "examples": examples,
     "checks": {"cv_mean": cv_acc.mean(), "cv_std": cv_acc.std(), "cv_min": cv_acc.min(), "cv_max": cv_acc.max(), "cv_folds": cv_acc,
                "cv_f1_mean": float(lgbm_cv.mean()), "cv_f1_std": float(lgbm_cv.std(ddof=1)), "random_split_accuracy": random_split_acc},
     "best_params": params, "trees": int(final.n_estimators),
