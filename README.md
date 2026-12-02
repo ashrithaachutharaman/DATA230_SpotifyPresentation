@@ -25,3 +25,5 @@ Change anything in `src/style.py` only with the whole group.
 - **Explore the Sound Map (Dash, Jason):** `python dashboards/dash_app.py` → http://127.0.0.1:8050
   Needs `outputs/tsne_coords.csv` and the `data/` files. Uses `outputs/predictions.csv` when it covers the
   shared test set; until then it trains a stand-in LightGBM once (~30 s) and says so in a yellow banner.
+
+midterm/      mid-presentation deck, Tableau dashboards, EDA notebook and figures
