@@ -8,6 +8,7 @@ outputs/      predictions.csv, cv_scores.csv, model.joblib, tsne_coords.csv,
 src/style.py  LOCKED: SEED, FEATURES, ERA_LABELS, ERA_COLORS, make_model_table, make_split
 notebooks/    01_data_split (Jason), 02_models (Ashritha), 03_explain (Peter)
 dashboards/   dash_app.py (Jason), streamlit_app.py (Ashritha)
+midterm/      mid-presentation deck, Tableau dashboards, EDA notebook and figures
 ```
 
 ## Day-1 setup (everyone)
@@ -25,5 +26,3 @@ Change anything in `src/style.py` only with the whole group.
 - **Explore the Sound Map (Dash, Jason):** `python dashboards/dash_app.py` → http://127.0.0.1:8050
   Needs `outputs/tsne_coords.csv` and the `data/` files. Uses `outputs/predictions.csv` when it covers the
   shared test set; until then it trains a stand-in LightGBM once (~30 s) and says so in a yellow banner.
-
-midterm/      mid-presentation deck, Tableau dashboards, EDA notebook and figures
