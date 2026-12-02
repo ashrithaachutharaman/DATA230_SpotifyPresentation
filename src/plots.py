@@ -304,6 +304,12 @@ def plot_shap_grid(sv, top=6):
         ax.set_title(ERA_LABELS[era], loc="left", fontsize=15, fontweight="bold")
         ax.set_xlabel(f"Push toward {ERA_LABELS[era]} (log-odds)", fontsize=11)
         ax.tick_params(labelsize=11)
+    # one shared x-axis, so the same distance means the same push in every era
+    lo = min(ax.get_xlim()[0] for ax in axes.flat)
+    hi = max(ax.get_xlim()[1] for ax in axes.flat)
+    for ax in axes.flat:
+        ax.set_xlim(lo, hi)
+        ax.xaxis.set_major_locator(plt.MultipleLocator(1))
     fig.suptitle("Each era has its own sound signature, and the middle eras are the least clear-cut",
                  x=0.02, ha="left", fontsize=18, fontweight="bold")
     fig.text(0.02, 0.935, "SHAP values per era · one dot per test song · red = high value of that feature",
