@@ -41,8 +41,39 @@ plt.rcParams.update({
 })
 
 
+SLIDE_MODE = False   # True = leave the bold title off (the slide title carries it), keep the gray subtitle
+BAR = ACCENT         # fill for single-measure bars
+CELL_INK = "#1f1f1f" # text on light heatmap cells (same in every theme)
+
+# ---- Navy slide theme ----------------------------------------------------------------
+# The team deck puts charts on a navy slide with cream text. set_theme("navy") makes every
+# chart below come out transparent with cream text and no bold title. set_theme("white") = report.
+CREAM = "#f2f0e1"        # deck text color
+NAVY = "#204f84"         # deck slide color (charts are transparent on top of it)
+_THEMES = {
+    "white": dict(INK="#1f1f1f", INK_2="#6b6b6b", GRID="#e6e6e6", EDGE="#6b6b6b", BAR=ACCENT),
+    "navy":  dict(INK=CREAM, INK_2="#bec8ca", GRID="#3b6490", EDGE="#a2b4c8", BAR=CREAM),
+}
+THEME = "white"
+
+
+def set_theme(name="white"):
+    """'white' for report figures, 'navy' for slide figures."""
+    global INK, INK_2, GRID, BAR, SLIDE_MODE, THEME
+    t = _THEMES[name]
+    INK, INK_2, GRID, BAR = t["INK"], t["INK_2"], t["GRID"], t["BAR"]
+    SLIDE_MODE, THEME = name == "navy", name
+    plt.rcParams.update({"text.color": INK, "axes.labelcolor": INK if name == "navy" else INK_2,
+                         "axes.edgecolor": t["EDGE"], "xtick.color": INK if name == "navy" else INK_2,
+                         "ytick.color": INK if name == "navy" else INK_2, "savefig.transparent": name == "navy"})
+
+
 def _title(ax, title, subtitle=None):
-    """Action title (the finding) + a small grey subtitle (what the chart shows)."""
+    """Action title (the finding) + a small gray subtitle (what the chart shows)."""
+    if SLIDE_MODE:
+        if subtitle:
+            ax.set_title(subtitle, color=INK_2, fontsize=12, fontweight="normal", pad=10)
+        return
     ax.set_title(title, pad=28 if subtitle else 12)
     if subtitle:
         ax.text(0, 1.02, subtitle, transform=ax.transAxes, color=INK_2, fontsize=12, va="bottom")
@@ -154,7 +185,7 @@ def plot_confusion(y_true, y_pred):
     for i in range(4):
         for j in range(4):
             ax.text(j, i, f"{pct[i, j]:.0%}", ha="center", va="center", fontsize=16,
-                    color="white" if pct[i, j] > 0.5 else INK, fontweight="bold" if i == j else "normal")
+                    color="white" if pct[i, j] > 0.5 else CELL_INK, fontweight="bold" if i == j else "normal")
         ax.add_patch(Rectangle((i - 0.5, i - 0.5), 1, 1, fill=False, ec=INK, lw=2))   # outline the diagonal
     ax.set_xticks(range(4), ERA_LABELS)
     ax.set_yticks(range(4), ERA_LABELS)
@@ -184,7 +215,7 @@ def plot_importance(imp, top=8):
     """Visual #5: drop in macro-F1 when each feature is shuffled."""
     d = imp.head(top).iloc[::-1]
     fig, ax = plt.subplots(figsize=(10, 6))
-    ax.barh([NICE[f] for f in d.feature], d.importance, xerr=d["std"], color=ACCENT, height=0.6,
+    ax.barh([NICE[f] for f in d.feature], d.importance, xerr=d["std"], color=BAR, height=0.6,
             error_kw={"ecolor": INK_2, "elinewidth": 1, "capsize": 0})
     for y, v in enumerate(d.importance):
         ax.text(v + d["std"].max() + 0.002, y, f"{v:.3f}", va="center", color=INK_2, fontsize=12)
@@ -222,13 +253,39 @@ def shap_values(model, X, check_additivity_rows=3):
     return sv
 
 
+def _SHAP_NAVY_CMAP():
+    """Low = light blue, high = coral: same 'blue low, red high' reading as SHAP's default, visible on navy."""
+    from matplotlib.colors import LinearSegmentedColormap
+    return LinearSegmentedColormap.from_list("shap_navy", ["#5cc8ff", "#b48cff", "#ff5c7a"])
+
+
+def _shap_to_navy(fig):
+    """SHAP hard-codes dark text and gray guide lines. Switch them to the navy-slide colors."""
+    from matplotlib.text import Text
+    from matplotlib.lines import Line2D
+    for t in fig.findobj(Text):
+        t.set_color(INK)
+    for ln in fig.findobj(Line2D):
+        c = str(ln.get_color()).lower()
+        if c in ("#cccccc", "#999999", "#333333"):           # row guides, zero line, axis
+            ln.set_color(GRID if c == "#cccccc" else INK_2)
+    for ax in fig.axes:
+        for s in ax.spines.values():
+            s.set_color(INK_2)
+        ax.tick_params(colors=INK, labelcolor=INK)
+
+
 def plot_shap(sv, era=3, top=8):
     """Visual #6: beeswarm for one era. Right = pushes toward that era; red = high feature value."""
     import shap
     e = sv[:, :, era]
     e.feature_names = [NICE[f] for f in e.feature_names]
-    shap.plots.beeswarm(e, max_display=top, show=False, plot_size=(11, 6.4), color_bar_label="Feature value")
+    plt.figure()                                  # start a fresh figure (SHAP draws on the current one)
+    kw = {"color": _SHAP_NAVY_CMAP()} if THEME == "navy" else {}
+    shap.plots.beeswarm(e, max_display=top, show=False, plot_size=(11, 6.4), color_bar_label="Feature value", **kw)
     fig, ax = plt.gcf(), plt.gca()
+    if THEME == "navy":
+        _shap_to_navy(fig)
     ax.set_xlabel(f"Push toward {ERA_LABELS[era]}  (← less likely · more likely →)")
     _title(ax, "Louder and less acoustic = sounds modern" if era == 3 else f"What makes a song sound {ERA_LABELS[era]}",
            f"SHAP values for the {ERA_LABELS[era]} class · one dot per test song · red = high value of that feature")
@@ -247,7 +304,7 @@ def plot_shap_grid(sv, top=6):
         ax.set_title(ERA_LABELS[era], loc="left", fontsize=15, fontweight="bold")
         ax.set_xlabel(f"Push toward {ERA_LABELS[era]} (log-odds)", fontsize=11)
         ax.tick_params(labelsize=11)
-    fig.suptitle("Each era has its own sound signature; the middle eras are the least clear-cut",
+    fig.suptitle("Each era has its own sound signature, and the middle eras are the least clear-cut",
                  x=0.02, ha="left", fontsize=18, fontweight="bold")
     fig.text(0.02, 0.935, "SHAP values per era · one dot per test song · red = high value of that feature",
              color=INK_2, fontsize=13)
