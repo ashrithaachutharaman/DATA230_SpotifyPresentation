@@ -301,6 +301,29 @@ dump(dist, "distributions.json")
 dump({"roc": roc, "flows": flows, "year_band": year_band, "year_error": year_error, "calibration": calibration,
       "training": training, "eras": ERA_LABELS}, "extra.json")
 
+# ---------------------------------------------------------------- class weights (chapter 2): how many training songs each era has
+tr_rows = raw.iloc[idx_fit]
+by_year_train = tr_rows.groupby("year").size()
+era_n = tr_rows["era"].value_counts().sort_index()
+train_by_year = {"years": [int(v) for v in by_year_train.index], "counts": [int(v) for v in by_year_train.values],
+                 "era_share": [float(era_n.loc[e] / len(tr_rows)) for e in ERA_IDS],
+                 "era_weight": [float(len(tr_rows) / (K * era_n.loc[e])) for e in ERA_IDS]}      # sklearn's "balanced" weight
+
+# ---------------------------------------------------------------- tuning: the six settings tried for each model (notebook 02, section 2.3)
+tuning_trials = pd.read_csv(OUT_DIR / "tuning_trials.csv")
+tuning = {}
+for _name, _g in tuning_trials.groupby("model", sort=False):
+    _g = _g.sort_values("val macro-F1", ascending=False)
+    _cols = ["min_samples_leaf", "max_features"] if _name == "Random forest" else ["num_leaves", "learning_rate", "min_child_samples", "colsample_bytree", "reg_lambda"]
+    _rows = []
+    for _, _r in _g.iterrows():
+        _set = {}
+        for _c in _cols:
+            _v = _r[_c]
+            _set[_c] = _v if isinstance(_v, str) else (int(_v) if float(_v).is_integer() and _c != "learning_rate" and _c != "colsample_bytree" else float(_v))
+        _rows.append({"score": float(_r["val macro-F1"]), "settings": _set})
+    tuning[_name] = _rows
+
 # ---------------------------------------------------------------- everything else
 params = {k: v for k, v in final.get_params().items() if k in ("num_leaves", "learning_rate", "min_child_samples", "colsample_bytree", "reg_lambda")}
 results = {
@@ -316,7 +339,7 @@ results = {
     "shap_overall": overall.to_dict(), "n_shap": N_SHAP,
     "radar": radar, "confidence": conf_stats, "violin": violin,
     "histogram": {"counts": hist_counts, "edges": hist_edges},
-    "by_year": by_year_out, "learning_curve": lc,
+    "by_year": by_year_out, "learning_curve": lc, "train_by_year": train_by_year, "tuning": tuning,
     "checks": {"cv_mean": cv_acc.mean(), "cv_std": cv_acc.std(), "cv_min": cv_acc.min(), "cv_max": cv_acc.max(), "cv_folds": cv_acc,
                "cv_f1_mean": float(lgbm_cv.mean()), "cv_f1_std": float(lgbm_cv.std(ddof=1)), "random_split_accuracy": random_split_acc},
     "best_params": params, "trees": int(final.n_estimators),

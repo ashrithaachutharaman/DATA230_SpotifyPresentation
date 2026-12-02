@@ -110,25 +110,168 @@ def _rgba(hex_color, alpha):
 
 
 # ---------------------------------------------------------------- chapter 2: can a model tell the eras apart?
-def fig_models(R):
-    """Average score (macro-F1) of each model across Jason's 5 artist-separated folds; lines show the spread between folds."""
+LIGHT_BLUE = '#9dc6f5'
+
+
+DIM = '#dcdcdc'
+MODEL_ORDER = ['LightGBM', 'Random forest', 'Logistic regression', BASE]
+MODEL_LOOK = {'LightGBM': ('LightGBM (chosen)', BLUE, 4.2, 'solid'), 'Random forest': ('Random forest', INK2, 3.0, 'solid'),
+              'Logistic regression': ('Logistic regression', GREY, 3.0, 'solid'), BASE: ('Random guessing', AXIS, 2.4, 'dash')}
+
+
+def _pick(selected, order=MODEL_ORDER):
+    """The models to draw, always in the same order, so a model keeps its place and color whatever else is selected."""
+    return [m for m in order if selected is None or m in selected]
+
+
+def fig_class_weights(R, highlight=None):
+    """Histogram: how many training songs each release year has, colored by era. `highlight` (an era label) greys out the other eras."""
+    T = R['train_by_year']
+    years, counts = T['years'], T['counts']
+    bounds = R['by_year']['boundaries']
+    era_of = lambda y: sum(y >= b for b in bounds)
+    eras = R['eras']
+    hi = [e['label'] for e in eras].index(highlight) if highlight in [e['label'] for e in eras] else None
+    colors = [ERA_COLORS[era_of(y)] if hi is None or era_of(y) == hi else DIM for y in years]
+    fig = go.Figure(go.Bar(x=years, y=counts, width=0.92, marker=dict(color=colors, line=dict(width=0)),
+                           customdata=[eras[era_of(y)]['label'] for y in years],
+                           hovertemplate='<b>%{x}</b> (%{customdata})<br>%{y:,} training songs<extra></extra>'))
+    mids = [1940, 1969, 1989, 2011]
+    for i, e in enumerate(eras):
+        on = hi is None or i == hi
+        fig.add_annotation(x=mids[i], y=1.0, yref='paper', yanchor='top', showarrow=False, align='center', font=dict(size=11, color=INK if on else AXIS),
+                           text=f"<b>{e['label']}</b><br>{T['era_share'][i]:.0%} of songs<br><b>counts {T['era_weight'][i]:.1f}x</b>")
+    _base(fig, height=360, t=10, b=10)
+    _axes(fig, x_title='Release year', y_title='Training songs per year', y_fmt=',', y_range=[0, 14500], x_range=[1920, 2023])
+    fig.update_xaxes(tickvals=[1930, 1950, 1970, 1990, 2010])
+    tbl = pd.DataFrame({'Era': [e['label'] for e in eras], 'Share of training songs': [f'{v:.1%}' for v in T['era_share']],
+                        'Weight per song (balanced class weight)': [f'{v:.2f}' for v in T['era_weight']]})
+    return fig, tbl
+
+
+def fig_weighted_share(R, highlight=None):
+    """Grouped bars: the share of the training each era gets without class weights (its share of songs) and with them (equal shares)."""
+    T = R['train_by_year']
+    labels = [e['label'] for e in R['eras']]
+    before = T['era_share']
+    after = [s * w for s, w in zip(T['era_share'], T['era_weight'])]
+    hi = labels.index(highlight) if highlight in labels else None
+    fig = go.Figure()
+    for name, vals, color, bold in [('Without class weights', before, GREY, False), ('With class weights', after, BLUE, True)]:
+        fig.add_trace(go.Bar(x=labels, y=vals, name=name, marker=dict(color=color, cornerradius=3, opacity=[1 if hi is None or i == hi else 0.3 for i in range(len(labels))]),
+                             text=[f'<b>{v:.0%}</b>' if bold else f'{v:.0%}' for v in vals], textposition='outside', textfont=dict(size=15, color=INK), cliponaxis=False,
+                             hovertemplate=f'<b>%{{x}}</b><br>{name}: %{{y:.1%}} of the training<extra></extra>'))
+    _base(fig, height=360, legend='top', t=44, b=10, entry=210)
+    _axes(fig, y_title="Share of the model's learning", y_fmt='.0%', y_range=[0, 0.47])
+    fig.update_layout(barmode='group', bargap=0.3)
+    fig.update_yaxes(tickvals=[0, 0.1, 0.2, 0.3, 0.4])
+    fig.update_xaxes(tickfont=dict(size=13, color=INK))
+    tbl = pd.DataFrame({'Era': labels, 'Without class weights': [f'{v:.1%}' for v in before], 'With class weights': [f'{v:.1%}' for v in after]})
+    return fig, tbl
+
+
+def fig_models(R, selected=None, view='fold'):
+    """Score (macro-F1) of each model in each of the 5 artist-separated folds (view='fold', lines) or averaged over the folds (view='mean', bars)."""
     cv = R['cv']
+    look = [(n, *MODEL_LOOK[n]) for n in _pick(selected)]
+    folds = list(range(1, len(cv['LightGBM']['folds']) + 1))
+    fig = go.Figure()
+    if view == 'mean':
+        fig.add_trace(go.Bar(x=[l for _, l, *_ in look], y=[cv[n]['mean'] for n, *_ in look], marker=dict(color=[c for _, _, c, *_ in look], cornerradius=3),
+                             error_y=dict(type='data', array=[cv[n]['std'] for n, *_ in look], color=INK, thickness=1.6, width=6),
+                             text=[f"<b>{cv[n]['mean']:.3f}</b>" for n, *_ in look], textposition='outside', textfont=dict(size=15, color=INK), cliponaxis=False,
+                             customdata=[cv[n]['std'] for n, *_ in look],
+                             hovertemplate='<b>%{x}</b><br>Average score: %{y:.3f} (±%{customdata:.3f})<extra></extra>', width=0.55))
+        _base(fig, height=360, t=24, b=10)
+        _axes(fig, y_title='Average score (macro-F1)', y_fmt='.1f', y_range=[0, 0.75])
+        fig.update_layout(showlegend=False)
+    else:
+        for name, label, color, width, dash in look:
+            fig.add_trace(go.Scatter(x=folds, y=cv[name]['folds'], mode='lines+markers', name=label + '    ',
+                                     line=dict(color=color, width=width, dash=dash), marker=dict(size=8, color=color, line=dict(color='white', width=1.5)),
+                                     hovertemplate=f'<b>{label}</b><br>Fold %{{x}}: %{{y:.3f}}<extra></extra>'))
+        _base(fig, height=360, legend='top', t=44, b=10)
+        _axes(fig, x_title='Fold (each one holds out different artists)', y_title='Score (macro-F1)', y_fmt='.2f', y_range=[0.2, 0.66])
+        fig.update_xaxes(tickvals=folds, range=[0.8, len(folds) + 0.2])
+    tbl = pd.DataFrame({'Model': [l for _, l, *_ in look], 'Average score (macro-F1)': [f"{cv[n]['mean']:.3f}" for n, *_ in look],
+                        'Spread across the 5 folds (±)': [f"{cv[n]['std']:.3f}" for n, *_ in look],
+                        **{f'Fold {f}': [f"{cv[n]['folds'][f - 1]:.3f}" for n, *_ in look] for f in folds}})
+    return fig, tbl
+
+
+def setting_text(model, s, n_features=13):
+    """The settings of one tuning trial, in plain words."""
+    if model == 'Random forest':
+        mf = s['max_features']
+        try:
+            feats = f'{float(mf):.0%} of the features'
+        except ValueError:
+            feats = f'{max(1, int(n_features ** 0.5))} of the {n_features} features (the square root)'
+        return f"Smallest leaf: {s['min_samples_leaf']} songs<br>Features tried at each split: {feats}"
+    return (f"Leaves per tree: {s['num_leaves']}<br>Learning rate: {s['learning_rate']}<br>Smallest leaf: {s['min_child_samples']} songs"
+            f"<br>Features used per tree: {float(s['colsample_bytree']):.0%}<br>Regularization: {s['reg_lambda']}")
+
+
+def fig_tuning(R, models=None, rank=None):
+    """Line chart: validation macro-F1 of the six settings tried for each model, ranked best to worst. `rank` marks one setting."""
+    tune = R['tuning']
+    names = [n for n in ['Random forest', 'LightGBM'] if n in tune and (models is None or n in models)]
+    look = {'Random forest': (INK2, 2.8), 'LightGBM': (BLUE, 4.2)}
+    nfeat = len(R['features'])
+    fig = go.Figure()
+    allv = []
+    for n in names:
+        rows = tune[n]
+        v = [r['score'] for r in rows]
+        allv += v
+        x = list(range(1, len(v) + 1))
+        color, width = look[n]
+        fig.add_trace(go.Scatter(x=x, y=v, mode='lines+markers', name=n + '    ', line=dict(color=color, width=width),
+                                 marker=dict(size=[15 if i == rank else 8 for i in x], color=color, line=dict(color='white', width=1.6)),
+                                 customdata=[setting_text(n, r['settings'], nfeat) for r in rows],
+                                 hovertemplate=f'<b>{n}</b>, setting %{{x}}<br>Score: %{{y:.3f}}<br>%{{customdata}}<extra></extra>'))
+        fig.add_annotation(x=1, y=v[0], text=f'<b>Best: {v[0]:.3f}</b>', showarrow=False, yshift=16, xanchor='left', font=dict(size=13, color=INK))
+        if rank and rank > 1:
+            fig.add_annotation(x=rank, y=v[rank - 1], text=f'{v[rank - 1]:.3f}', showarrow=False, yshift=-20 if n == 'Random forest' else 20, font=dict(size=13, color=color))
+    if rank:
+        fig.add_vline(x=rank, line=dict(color=AXIS, width=1.2, dash='dot'))
+    lo, hi = (min(allv), max(allv)) if allv else (0.58, 0.60)
+    _base(fig, height=360, legend='top', t=44, b=10, l=72)
+    _axes(fig, x_title='Setting tried (ranked best to worst)', y_title='Validation score (macro-F1)', y_fmt='.3f', y_range=[lo - 0.002, hi + 0.004])
+    fig.update_xaxes(tickvals=list(range(1, 7)), range=[0.7, 6.3])
+    rows = []
+    for n in names:
+        for i, r in enumerate(tune[n], 1):
+            rows.append({'Model': n, 'Setting (ranked)': i, 'Score (macro-F1)': f"{r['score']:.4f}", 'What was set': setting_text(n, r['settings'], nfeat).replace('<br>', '; ')})
+    return fig, pd.DataFrame(rows)
+
+
+def fig_final_test(R, selected=None, metric='both'):
+    """Share of the final test songs placed in the right era (metric='exact'), in the right era or the next one ('near'), or both (grouped bars)."""
     rows = {m['name']: m for m in R['models']}
-    order = [BASE, 'Logistic regression', 'Random forest', 'LightGBM']
-    labels = ['Random<br>guessing', 'Logistic<br>regression', 'Random<br>forest', 'LightGBM<br>(chosen model)']
-    means = [cv[n]['mean'] for n in order]
-    stds = [cv[n]['std'] for n in order]
-    fig = go.Figure(go.Bar(x=labels, y=means, error_y=dict(type='data', array=stds, color=INK, thickness=1.6, width=6),
-                           marker=dict(color=[AXIS, BLUE, BLUE, BLUE], cornerradius=4), customdata=stds,
-                           hovertemplate='<b>%{x}</b><br>Average score %{y:.3f} (varies by \u00b1%{customdata:.3f} between folds)<extra></extra>'))
-    for lab, m_, s_ in zip(labels, means, stds):
-        fig.add_annotation(x=lab, y=m_ + s_, text=f'<b>{m_:.2f}</b>', showarrow=False, yshift=16, font=dict(size=18, color=INK))
-    _base(fig, height=400, t=24)
-    _axes(fig, y_title='Average score across the four eras', y_range=[0, max(m_ + s_ for m_, s_ in zip(means, stds)) + 0.12])
-    fig.update_traces(width=0.46)
-    tbl = pd.DataFrame({'Model': order, 'Average score (macro-F1)': [f'{v:.3f}' for v in means],
-                        'Spread across the 5 folds (\u00b1)': [f'{v:.3f}' for v in stds],
-                        'Final test: songs placed in the right era': [f"{rows[n]['accuracy']:.1%}" for n in order]})
+    order = _pick(selected)
+    short = {'LightGBM': 'LightGBM<br>(chosen model)', 'Random forest': 'Random<br>forest', 'Logistic regression': 'Logistic<br>regression', BASE: 'Random<br>guessing'}
+    labels = [short[n] for n in order]
+    exact = [rows[n]['accuracy'] for n in order]
+    near = [rows[n]['within_one'] for n in order]
+    fig = go.Figure()
+    if metric == 'both':
+        for name, vals, color, bold in [('Right era', exact, BLUE, True), ('Right or next era', near, LIGHT_BLUE, False)]:
+            fig.add_trace(go.Bar(x=labels, y=vals, name=name, marker=dict(color=color, cornerradius=3),
+                                 text=[f'<b>{v:.0%}</b>' if bold else f'{v:.0%}' for v in vals], textposition='outside', textfont=dict(size=15, color=INK), cliponaxis=False,
+                                 hovertemplate=f'<b>%{{x}}</b><br>{name}: %{{y:.1%}} of test songs<extra></extra>'))
+        _base(fig, height=360, legend='top', t=44, b=10, entry=170)
+        fig.update_layout(barmode='group', bargap=0.3)
+    else:
+        vals, name = (exact, 'In the right era') if metric == 'exact' else (near, 'In the right era or the next one')
+        fig.add_trace(go.Bar(x=labels, y=vals, name=name, marker=dict(color=[MODEL_LOOK[n][1] for n in order], cornerradius=3), width=0.55,
+                             text=[f'<b>{v:.0%}</b>' for v in vals], textposition='outside', textfont=dict(size=16, color=INK), cliponaxis=False,
+                             hovertemplate=f'<b>%{{x}}</b><br>{name}: %{{y:.1%}} of test songs<extra></extra>'))
+        _base(fig, height=360, t=24, b=10)
+    _axes(fig, y_title='Share of test songs', y_fmt='.0%', y_range=[0, 1.1])
+    fig.update_yaxes(tickvals=[0, 0.25, 0.5, 0.75, 1.0])
+    fig.update_xaxes(tickfont=dict(size=13, color=INK))
+    tbl = pd.DataFrame({'Model': order, 'In the right era': [f'{v:.1%}' for v in exact], 'In the right era or the next one': [f'{v:.1%}' for v in near]})
     return fig, tbl
 
 
